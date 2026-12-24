@@ -8,6 +8,8 @@ passlib[bcrypt]
 pydantic
 pydantic-settings
 geoalchemy2
+pgvector
+email-validator
 alembic
 pytest
 httpx

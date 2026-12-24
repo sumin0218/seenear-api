@@ -54,7 +54,7 @@ class RequesterProfile(Base):
 class SeniorLocation(Base):
     __tablename__ = "senior_locations"
     location_id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    user_id = Column(UUID(as_uuid=True), ForeignKey("users.user_id", ondelete="CASCADE"))
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.user_id", ondelete="CASCADE"), index=True)
     latitude = Column(Float, nullable=False)
     longitude = Column(Float, nullable=False)
     coords = Column(Geography(geometry_type='POINT', srid=4326))

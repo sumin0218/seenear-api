@@ -1,0 +1,369 @@
+{
+  "baseline": "a762c0f5284f516ec4154a24dc5142cb136d2c2b",
+  "postgres": "16.16",
+  "postgis": "3.7.0",
+  "cases": [
+    {
+      "jobs": 1000,
+      "people": 100,
+      "direction": "jobs",
+      "radius_m": 15000,
+      "before": {
+        "sql": 3,
+        "rows": 16,
+        "ms": [
+          25.674,
+          27.052,
+          22.393,
+          22.939,
+          24.964,
+          25.742,
+          25.32
+        ],
+        "median_ms": 25.32
+      },
+      "after": {
+        "sql": 2,
+        "rows": 16,
+        "ms": [
+          4.901,
+          4.866,
+          3.956,
+          3.767,
+          5.173,
+          4.041,
+          5.048
+        ],
+        "plan": [
+          "Nested Loop  (cost=47.38..55.55 rows=1 width=241) (actual time=0.465..0.546 rows=16 loops=1)",
+          "  Buffers: shared hit=103",
+          "  ->  Unique  (cost=47.11..47.11 rows=1 width=16) (actual time=0.449..0.462 rows=16 loops=1)",
+          "        Buffers: shared hit=55",
+          "        ->  Sort  (cost=47.11..47.11 rows=1 width=16) (actual time=0.447..0.451 rows=32 loops=1)",
+          "              Sort Key: job_posts_1.post_id",
+          "              Sort Method: quicksort  Memory: 25kB",
+          "              Buffers: shared hit=55",
+          "              ->  Nested Loop  (cost=0.27..47.10 rows=1 width=16) (actual time=0.098..0.421 rows=32 loops=1)",
+          "                    Buffers: shared hit=55",
+          "                    ->  Seq Scan on senior_locations  (cost=0.00..5.50 rows=2 width=32) (actual time=0.031..0.091 rows=2 loops=1)",
+          "                          Filter: (user_id = '00000000-0000-0000-0000-000000000001'::uuid)",
+          "                          Rows Removed by Filter: 198",
+          "                          Buffers: shared hit=3",
+          "                    ->  Index Scan using idx_job_posts_location_coord on job_posts job_posts_1  (cost=0.27..20.79 rows=1 width=48) (actual time=0.042..0.156 rows=16 loops=2)",
+          "                          Index Cond: (location_coord && _st_expand(senior_locations.coords, '15000.020651581524'::double precision))",
+          "                          Filter: (((status)::text = 'OPEN'::text) AND st_dwithin(location_coord, senior_locations.coords, '15000.020651581524'::double precision, false))",
+          "                          Rows Removed by Filter: 18",
+          "                          Buffers: shared hit=52",
+          "  ->  Index Scan using job_posts_pkey on job_posts  (cost=0.28..8.29 rows=1 width=241) (actual time=0.003..0.003 rows=1 loops=16)",
+          "        Index Cond: (post_id = job_posts_1.post_id)",
+          "        Buffers: shared hit=48",
+          "Planning Time: 1.034 ms",
+          "Execution Time: 0.607 ms"
+        ],
+        "median_ms": 4.866
+      }
+    },
+    {
+      "jobs": 1000,
+      "people": 100,
+      "direction": "seniors",
+      "radius_m": 15000,
+      "before": {
+        "sql": 102,
+        "rows": 2,
+        "ms": [
+          116.286,
+          104.321,
+          109.025,
+          146.453,
+          122.903,
+          103.306,
+          107.709
+        ],
+        "median_ms": 109.025
+      },
+      "after": {
+        "sql": 2,
+        "rows": 2,
+        "ms": [
+          3.934,
+          3.858,
+          4.866,
+          4.51,
+          4.679,
+          5.023,
+          5.461
+        ],
+        "plan": [
+          "Nested Loop  (cost=29.23..29.42 rows=1 width=395) (actual time=0.070..0.073 rows=2 loops=1)",
+          "  Buffers: shared hit=14",
+          "  ->  HashAggregate  (cost=29.09..29.10 rows=1 width=16) (actual time=0.068..0.068 rows=2 loops=1)",
+          "        Group Key: senior_locations.user_id",
+          "        Batches: 1  Memory Usage: 24kB",
+          "        Buffers: shared hit=10",
+          "        ->  Nested Loop  (cost=0.54..29.08 rows=1 width=16) (actual time=0.045..0.062 rows=3 loops=1)",
+          "              Buffers: shared hit=10",
+          "              ->  Index Scan using job_posts_pkey on job_posts  (cost=0.28..8.29 rows=1 width=32) (actual time=0.008..0.009 rows=1 loops=1)",
+          "                    Index Cond: (post_id = '00000000-0000-0000-0000-000000000001'::uuid)",
+          "                    Buffers: shared hit=3",
+          "              ->  Index Scan using idx_senior_locations_coords on senior_locations  (cost=0.27..20.78 rows=1 width=48) (actual time=0.027..0.043 rows=3 loops=1)",
+          "                    Index Cond: (coords && _st_expand(job_posts.location_coord, '15000.020651581524'::double precision))",
+          "                    Filter: st_dwithin(coords, job_posts.location_coord, '15000.020651581524'::double precision, false)",
+          "                    Rows Removed by Filter: 2",
+          "                    Buffers: shared hit=7",
+          "  ->  Index Scan using senior_profiles_pkey on senior_profiles  (cost=0.14..0.32 rows=1 width=395) (actual time=0.001..0.001 rows=1 loops=2)",
+          "        Index Cond: (user_id = senior_locations.user_id)",
+          "        Buffers: shared hit=4",
+          "Planning:",
+          "  Buffers: shared hit=4",
+          "Planning Time: 1.562 ms",
+          "Execution Time: 0.120 ms"
+        ],
+        "median_ms": 4.679
+      }
+    },
+    {
+      "jobs": 10000,
+      "people": 1000,
+      "direction": "jobs",
+      "radius_m": 15000,
+      "before": {
+        "sql": 3,
+        "rows": 162,
+        "ms": [
+          264.627,
+          276.096,
+          284.891,
+          272.793,
+          332.037,
+          289.691,
+          311.355
+        ],
+        "median_ms": 284.891
+      },
+      "after": {
+        "sql": 2,
+        "rows": 162,
+        "ms": [
+          8.703,
+          8.882,
+          9.974,
+          8.779,
+          8.688,
+          8.298,
+          9.511
+        ],
+        "plan": [
+          "Nested Loop  (cost=52.66..77.68 rows=3 width=241) (actual time=0.946..1.315 rows=162 loops=1)",
+          "  Buffers: shared hit=1023",
+          "  ->  Unique  (cost=52.38..52.39 rows=3 width=16) (actual time=0.938..0.983 rows=162 loops=1)",
+          "        Buffers: shared hit=537",
+          "        ->  Sort  (cost=52.38..52.38 rows=3 width=16) (actual time=0.936..0.948 rows=310 loops=1)",
+          "              Sort Key: job_posts_1.post_id",
+          "              Sort Method: quicksort  Memory: 32kB",
+          "              Buffers: shared hit=537",
+          "              ->  Nested Loop  (cost=4.57..52.35 rows=3 width=16) (actual time=0.080..0.855 rows=310 loops=1)",
+          "                    Buffers: shared hit=537",
+          "                    ->  Bitmap Heap Scan on senior_locations  (cost=4.29..10.74 rows=2 width=32) (actual time=0.022..0.024 rows=2 loops=1)",
+          "                          Recheck Cond: (user_id = '00000000-0000-0000-0000-000000000001'::uuid)",
+          "                          Heap Blocks: exact=2",
+          "                          Buffers: shared hit=4",
+          "                          ->  Bitmap Index Scan on ix_senior_locations_user_id  (cost=0.00..4.29 rows=2 width=0) (actual time=0.017..0.018 rows=2 loops=1)",
+          "                                Index Cond: (user_id = '00000000-0000-0000-0000-000000000001'::uuid)",
+          "                                Buffers: shared hit=2",
+          "                    ->  Index Scan using idx_job_posts_location_coord on job_posts job_posts_1  (cost=0.28..20.79 rows=1 width=48) (actual time=0.034..0.402 rows=155 loops=2)",
+          "                          Index Cond: (location_coord && _st_expand(senior_locations.coords, '15000.020651581524'::double precision))",
+          "                          Filter: (((status)::text = 'OPEN'::text) AND st_dwithin(location_coord, senior_locations.coords, '15000.020651581524'::double precision, false))",
+          "                          Rows Removed by Filter: 158",
+          "                          Buffers: shared hit=533",
+          "  ->  Index Scan using job_posts_pkey on job_posts  (cost=0.29..8.30 rows=1 width=241) (actual time=0.001..0.001 rows=1 loops=162)",
+          "        Index Cond: (post_id = job_posts_1.post_id)",
+          "        Buffers: shared hit=486",
+          "Planning Time: 2.073 ms",
+          "Execution Time: 1.362 ms"
+        ],
+        "median_ms": 8.779
+      }
+    },
+    {
+      "jobs": 10000,
+      "people": 1000,
+      "direction": "seniors",
+      "radius_m": 15000,
+      "before": {
+        "sql": 1002,
+        "rows": 26,
+        "ms": [
+          1048.86,
+          888.529,
+          910.059,
+          952.294,
+          884.238,
+          891.669,
+          846.681
+        ],
+        "median_ms": 891.669
+      },
+      "after": {
+        "sql": 2,
+        "rows": 26,
+        "ms": [
+          5.146,
+          5.697,
+          6.743,
+          5.163,
+          5.179,
+          5.389,
+          5.669
+        ],
+        "plan": [
+          "Nested Loop  (cost=29.38..29.49 rows=1 width=395) (actual time=0.166..0.216 rows=26 loops=1)",
+          "  Buffers: shared hit=124",
+          "  ->  HashAggregate  (cost=29.10..29.11 rows=1 width=16) (actual time=0.161..0.164 rows=26 loops=1)",
+          "        Group Key: senior_locations.user_id",
+          "        Batches: 1  Memory Usage: 24kB",
+          "        Buffers: shared hit=46",
+          "        ->  Nested Loop  (cost=0.56..29.10 rows=1 width=16) (actual time=0.049..0.150 rows=27 loops=1)",
+          "              Buffers: shared hit=46",
+          "              ->  Index Scan using job_posts_pkey on job_posts  (cost=0.29..8.30 rows=1 width=32) (actual time=0.007..0.008 rows=1 loops=1)",
+          "                    Index Cond: (post_id = '00000000-0000-0000-0000-000000000001'::uuid)",
+          "                    Buffers: shared hit=3",
+          "              ->  Index Scan using idx_senior_locations_coords on senior_locations  (cost=0.27..20.79 rows=1 width=48) (actual time=0.032..0.130 rows=27 loops=1)",
+          "                    Index Cond: (coords && _st_expand(job_posts.location_coord, '15000.020651581524'::double precision))",
+          "                    Filter: st_dwithin(coords, job_posts.location_coord, '15000.020651581524'::double precision, false)",
+          "                    Rows Removed by Filter: 22",
+          "                    Buffers: shared hit=43",
+          "  ->  Index Scan using senior_profiles_pkey on senior_profiles  (cost=0.28..0.37 rows=1 width=395) (actual time=0.002..0.002 rows=1 loops=26)",
+          "        Index Cond: (user_id = senior_locations.user_id)",
+          "        Buffers: shared hit=78",
+          "Planning:",
+          "  Buffers: shared hit=12",
+          "Planning Time: 2.221 ms",
+          "Execution Time: 0.272 ms"
+        ],
+        "median_ms": 5.389
+      }
+    },
+    {
+      "jobs": 100000,
+      "people": 3000,
+      "direction": "jobs",
+      "radius_m": 15000,
+      "before": {
+        "sql": 3,
+        "rows": 1450,
+        "ms": [
+          3377.889,
+          3672.393,
+          3568.714,
+          3841.395,
+          3553.612,
+          3378.555,
+          3409.887
+        ],
+        "median_ms": 3553.612
+      },
+      "after": {
+        "sql": 2,
+        "rows": 1450,
+        "ms": [
+          53.809,
+          50.135,
+          53.11,
+          49.428,
+          44.44,
+          44.362,
+          49.02
+        ],
+        "plan": [
+          "Nested Loop  (cost=347.79..617.46 rows=32 width=241) (actual time=9.007..13.478 rows=1450 loops=1)",
+          "  Buffers: shared hit=9089",
+          "  ->  Unique  (cost=347.38..347.54 rows=32 width=16) (actual time=8.987..9.420 rows=1450 loops=1)",
+          "        Buffers: shared hit=3289",
+          "        ->  Sort  (cost=347.38..347.46 rows=32 width=16) (actual time=8.985..9.100 rows=2782 loops=1)",
+          "              Sort Key: job_posts_1.post_id",
+          "              Sort Method: quicksort  Memory: 162kB",
+          "              Buffers: shared hit=3289",
+          "              ->  Nested Loop  (cost=4.76..346.58 rows=32 width=16) (actual time=0.791..8.111 rows=2782 loops=1)",
+          "                    Buffers: shared hit=3289",
+          "                    ->  Index Scan using ix_senior_locations_user_id on senior_locations  (cost=0.28..11.32 rows=2 width=32) (actual time=0.016..0.021 rows=2 loops=1)",
+          "                          Index Cond: (user_id = '00000000-0000-0000-0000-000000000001'::uuid)",
+          "                          Buffers: shared hit=4",
+          "                    ->  Bitmap Heap Scan on job_posts job_posts_1  (cost=4.48..167.55 rows=8 width=48) (actual time=0.742..3.942 rows=1391 loops=2)",
+          "                          Filter: (((status)::text = 'OPEN'::text) AND st_dwithin(location_coord, senior_locations.coords, '15000.020651581524'::double precision, false))",
+          "                          Rows Removed by Filter: 1604",
+          "                          Heap Blocks: exact=3183",
+          "                          Buffers: shared hit=3285",
+          "                          ->  Bitmap Index Scan on idx_job_posts_location_coord  (cost=0.00..4.48 rows=10 width=0) (actual time=0.593..0.593 rows=2994 loops=2)",
+          "                                Index Cond: (location_coord && _st_expand(senior_locations.coords, '15000.020651581524'::double precision))",
+          "                                Buffers: shared hit=102",
+          "  ->  Index Scan using job_posts_pkey on job_posts  (cost=0.42..8.31 rows=1 width=241) (actual time=0.002..0.002 rows=1 loops=1450)",
+          "        Index Cond: (post_id = job_posts_1.post_id)",
+          "        Buffers: shared hit=5800",
+          "Planning Time: 1.983 ms",
+          "Execution Time: 13.655 ms"
+        ],
+        "median_ms": 49.428
+      }
+    },
+    {
+      "jobs": 100000,
+      "people": 3000,
+      "direction": "seniors",
+      "radius_m": 15000,
+      "before": {
+        "sql": 3002,
+        "rows": 103,
+        "ms": [
+          2659.944,
+          2849.892,
+          2887.868,
+          4795.934,
+          3714.533,
+          3091.614,
+          2734.82
+        ],
+        "median_ms": 2887.868
+      },
+      "after": {
+        "sql": 2,
+        "rows": 103,
+        "ms": [
+          6.53,
+          7.28,
+          7.385,
+          6.409,
+          6.551,
+          7.306,
+          7.063
+        ],
+        "plan": [
+          "Nested Loop  (cost=29.52..29.62 rows=1 width=395) (actual time=0.356..0.550 rows=103 loops=1)",
+          "  Buffers: shared hit=467",
+          "  ->  HashAggregate  (cost=29.24..29.25 rows=1 width=16) (actual time=0.348..0.359 rows=103 loops=1)",
+          "        Group Key: senior_locations.user_id",
+          "        Batches: 1  Memory Usage: 32kB",
+          "        Buffers: shared hit=158",
+          "        ->  Nested Loop  (cost=0.69..29.23 rows=1 width=16) (actual time=0.049..0.320 rows=105 loops=1)",
+          "              Buffers: shared hit=158",
+          "              ->  Index Scan using job_posts_pkey on job_posts  (cost=0.42..8.44 rows=1 width=32) (actual time=0.009..0.010 rows=1 loops=1)",
+          "                    Index Cond: (post_id = '00000000-0000-0000-0000-000000000001'::uuid)",
+          "                    Buffers: shared hit=4",
+          "              ->  Index Scan using idx_senior_locations_coords on senior_locations  (cost=0.27..20.79 rows=1 width=48) (actual time=0.031..0.294 rows=105 loops=1)",
+          "                    Index Cond: (coords && _st_expand(job_posts.location_coord, '15000.020651581524'::double precision))",
+          "                    Filter: st_dwithin(coords, job_posts.location_coord, '15000.020651581524'::double precision, false)",
+          "                    Rows Removed by Filter: 79",
+          "                    Buffers: shared hit=154",
+          "  ->  Index Scan using senior_profiles_pkey on senior_profiles  (cost=0.28..0.37 rows=1 width=395) (actual time=0.001..0.001 rows=1 loops=103)",
+          "        Index Cond: (user_id = senior_locations.user_id)",
+          "        Buffers: shared hit=309",
+          "Planning:",
+          "  Buffers: shared hit=12",
+          "Planning Time: 2.129 ms",
+          "Execution Time: 0.583 ms"
+        ],
+        "median_ms": 7.063
+      }
+    }
+  ]
+}

@@ -9,3 +9,4 @@ venv/
 
 # 테스트 결과
 .pytest_cache/
+/radius-results.json
