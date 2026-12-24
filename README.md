@@ -1,62 +1,126 @@
-# SEENEAR · 시니어 일자리 매칭 API
+<div align="center">
 
-시니어는 집이나 복지관처럼 자주 가는 곳을 등록하고 주변 일자리를 찾습니다. 구인자는 근무지 근처에서 활동하는 시니어를 검색합니다. 제2회 경희대학교 세모톤 장려상 수상작입니다.
+# SEENEAR
 
-**팀 개발** 2026.03–04 · 7인 팀 · **후속 작업** 2026.12 · Codex와 함께 반경 검색 개선 및 로컬 검증
+**자주 가는 곳 주변에서 찾는 시니어 일자리**
 
-## 반경 검색에서 바꾼 점
+제2회 경희대학교 세모톤 장려상 · 2026.03–04 · 7인 팀
 
-| 요청 | 기존 구현 | 변경 후 |
-| --- | --- | --- |
-| `GET /api/search/jobs` | 모집 중인 공고를 모두 Python으로 읽어 각 거점과 비교 | 현재 사용자의 거점과 `OPEN` 공고를 PostGIS에서 거리 조인하고 공고 ID 중복 제거 |
-| `GET /api/search/seniors/{post_id}` | 프로필을 모두 가져온 뒤 사람마다 거점을 다시 조회 | 공고 반경에 속하는 거점의 사용자 ID로 프로필 조회. 거점이 여러 개여도 한 명만 반환 |
+`Python`  `FastAPI`  `SQLAlchemy`  `PostgreSQL`  `PostGIS`  `pgvector`
 
-두 API 모두 존재 확인과 결과 조회를 합쳐 SQL 두 번으로 처리합니다. 인증 쿼리는 별도입니다. 기존 `/api/recommand` 경로도 같은 거리 조건을 사용하며 공고 추천의 관심 태그 유무 검사는 유지했습니다. 아래 측정은 `/api/search` 두 경로에 한정합니다.
+[서비스 소개](#서비스-소개) · [시스템 설계](#시스템-설계) · [주요 API](#주요-api) · [저장소 구조](#저장소-구조) · [로컬 실행](#로컬-실행) · [검색 실험](benchmarks/README.md)
 
-좌표는 경도·위도 순서의 `geography(Point, 4326)`입니다. 기존 Haversine 구현의 구면 거리를 유지하려고 `ST_DWithin(..., false)`에 지구 반지름 차이만큼 보정한 반경을 전달합니다. 기본값은 15,000m이며 0m도 허용합니다. 음수는 FastAPI에서 422로 거절합니다. 결과 순서는 보장하지 않습니다.
+</div>
 
-## 로컬 벤치마크
+---
 
-합성 공고 10만 건 중 모집 중인 8만 건을 대상으로 15km 안의 **1,450건**을 반환했습니다. 검색 함수 실행 시간 중앙값은 **3,553.6ms → 49.4ms**였습니다. 같은 환경에서 시니어 3,000명을 검색할 때 SQL은 **3,002회 → 2회**로 줄었습니다.
+## 서비스 소개
 
-| 검색 대상 | 전체 공고 | 시니어 | 반환 건수 | SQL 횟수 | 실행 시간 중앙값(ms) |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| 공고 | 1,000 | 100 | 16 | 3 → 2 | 25.3 → 4.9 |
-| 시니어 | 1,000 | 100 | 2 | 102 → 2 | 109.0 → 4.7 |
-| 공고 | 10,000 | 1,000 | 162 | 3 → 2 | 284.9 → 8.8 |
-| 시니어 | 10,000 | 1,000 | 26 | 1,002 → 2 | 891.7 → 5.4 |
-| 공고 | 100,000 | 3,000 | 1,450 | 3 → 2 | 3,553.6 → 49.4 |
-| 시니어 | 100,000 | 3,000 | 103 | 3,002 → 2 | 2,887.9 → 7.1 |
+오전에는 집 근처에서, 오후에는 복지관 근처에서 일할 수 있다면 어떨까요? SEENEAR에서는 시니어가 자주 가는 장소를 여러 곳 등록하고, 그중 한 곳에서라도 가까운 일자리를 찾을 수 있습니다. 구인자도 근무지 주변에서 활동하는 시니어에게 직접 일을 제안할 수 있습니다.
 
-실행 계획에서 공고 검색은 `idx_job_posts_location_coord`, 시니어 검색은 `idx_senior_locations_coords` GiST 인덱스 사용을 확인했습니다. 기존 GeoAlchemy2 모델이 만드는 공간 인덱스를 거리 조건에 활용하고, 사용자별 거점 조회에는 B-tree 인덱스를 추가했습니다.
+| 시니어 | 구인자 |
+| --- | --- |
+| 자기소개와 활동 거점을 등록합니다. | 업무 내용과 근무지를 담은 공고를 올립니다. |
+| 거점 주변에서 모집 중인 일자리를 찾습니다. | 공고 위치를 기준으로 주변 시니어를 찾습니다. |
+| 원하는 공고에 지원하거나 제안에 응답합니다. | 지원자를 확인하거나 먼저 일자리를 제안합니다. |
 
-- **비교 기준** [기존 검색 코드](https://github.com/sumin0218/seenear-api/blob/a762c0f5284f516ec4154a24dc5142cb136d2c2b/app/api/search.py)와 [변경 코드](app/api/search.py)를 같은 데이터와 인덱스에서 실행했습니다.
-- **환경** Windows 로컬 PostgreSQL 16.16, PostGIS 3.7.0, Python 3.12.14, SQLAlchemy 2.0.59, GeoAlchemy2 0.21.0, psycopg2 2.9.13. 공유 버퍼 128MB, JIT 비활성화.
-- **표본** 고정 시드로 위도 36.5–38.5°, 경도 126–128°에 균등 분포한 합성 데이터입니다. 사용자당 거점 2개, 공고의 80%가 모집 중입니다. 같은 검색 중심 및 반경 15km로 실행했습니다.
-- **시간 범위** 한 연결에서 매번 새 ORM 세션을 열고 검색 함수 호출부터 ID 목록 생성과 세션 종료까지 측정했습니다. 구현별로 1회 예열 후 순서를 번갈아 7회씩 측정했습니다. 쿼리 집계와 실행 계획은 시간 측정에서 제외했습니다.
-- **검증** 여섯 조건 모두 매회 ID 집합과 중복 여부를 확인했습니다. 별도 검증은 14,999m·15,000m·15,001m, 0m, 중복 거점, 거점 없음, 마감 공고, 권한 오류와 대상 누락을 포함합니다.
-- **한계** 표는 두 번째 실행 기준입니다. 첫 실행의 공고 10만 건 중앙값은 3,698.5 → 49.8ms였습니다. 임베딩을 비워 둔 테스트 테이블을 사용했고 인증, 응답 직렬화, HTTP 전송, 동시 요청은 제외했습니다. 운영 환경의 응답 시간으로 일반화할 수 없습니다. 데이터 밀집도와 반환량에 따라 결과가 달라집니다.
+이 저장소는 두 사용자의 가입부터 검색, 지원·제안, 매칭 상태 관리까지 담당하는 **백엔드 API**입니다. `mock_frontend/`에는 API 호출을 시험하는 Dart 코드가 있습니다.
 
-[측정 코드](benchmarks/radius.py) · [첫 실행 원자료와 실행 계획](benchmarks/run-1.json) · [재측정 원자료와 실행 계획](benchmarks/run-2.json)
+## 시스템 설계
 
-## 재현 방법
-
-커밋 이력이 포함된 저장소와 PostGIS가 설치된 로컬 테스트 DB가 필요합니다. 아래 URL은 예시이며 실제 계정 정보는 저장소에 넣지 마세요. 별도 가상환경에서 저장소 루트 기준으로 실행합니다.
-
-```bash
-python -m pip install -r requirements.txt
-export SEARCH_TEST_URL='postgresql://localhost/seenear_test'
-python -m benchmarks.radius --check
-python -m benchmarks.radius
+```mermaid
+flowchart LR
+    A["시니어 · 구인자"] --> B["Flutter 앱"]
+    B -->|HTTP · JSON| C["FastAPI · EC2"]
+    C -->|SQLAlchemy| D[("PostgreSQL · RDS")]
+    C -->|태그 추출| E["Gemini"]
+    C -->|문장 임베딩| F["Ko-SBERT"]
+    D --- G["PostGIS · 활동 거점과 근무지"]
+    D --- H["pgvector · 소개와 공고 벡터"]
 ```
 
-PowerShell에서는 `$env:SEARCH_TEST_URL = 'postgresql://localhost/seenear_test'`로 설정합니다. 실행 계정에 테스트 DB의 스키마 생성 권한이 필요합니다. 임시 스키마와 데이터는 트랜잭션 종료 시 롤백됩니다. pgvector의 Python 패키지는 모델 import에 필요하지만, 검색에 쓰이지 않는 벡터 컬럼은 테스트에서 비어 있는 TEXT로 대체합니다. 원자료는 루트의 `radius-results.json`에 기록됩니다.
+**활동 거점과 근무지**
 
-## 기존 DB 적용과 서비스 구성
+[데이터 모델](app/models.py)에서 한 사용자에게 여러 `senior_locations`를 연결하고, 공고마다 `job_posts`에 근무지 하나를 저장합니다. 두 좌표는 모두 PostGIS의 `geography(Point, 4326)` 타입입니다. [검색 API](app/api/search.py)는 기본 반경 15km 안에 있는 위치를 찾고, 두 거점에서 같은 공고가 검색돼도 한 번만 보여 줍니다.
 
-검색 변경을 배포하기 전에 별도 환경에서 [좌표 정합성 보정 및 인덱스 SQL](sql/search.sql)을 검토하세요. 위경도 컬럼을 기준으로 누락되거나 다른 공간 좌표를 갱신합니다. 대용량 테이블에서는 인덱스 생성과 갱신 중 쓰기 잠금을 고려해야 합니다. 실제 서비스 DB에는 이 저장소의 코드 변경만으로 SQL이 적용되지 않습니다.
+**지원과 제안**
 
-서버는 FastAPI, PostgreSQL(PostGIS, pgvector), SQLAlchemy로 구성했습니다. 태그 생성과 임베딩에는 Gemini와 SentenceTransformer를 사용합니다. 전체 앱은 검색 실험과 달리 AI 의존성 및 별도 서비스 설정이 필요합니다.
+시니어가 지원하든 구인자가 제안하든 [매칭 API](app/api/matches.py)는 같은 `matchings` 테이블에 공고와 시니어를 연결합니다. 상태 변경과 완료 처리는 매칭 ID를 기준으로 하고, 알림은 사용자별로 조회합니다.
+
+**태그와 임베딩**
+
+[Gemini](app/utils/ai_tags.py)로 자기소개와 업무 설명에서 태그를 추출하고 [Ko-SBERT](app/utils/vector_embedding.py)로 만든 벡터를 저장합니다. 현재 [추천 API](app/api/recommand.py)는 반경 내 후보를 반환합니다. 공고 추천에는 시니어의 관심 태그가 필요하며, 벡터 유사도 순으로 정렬하는 기능은 연결되어 있지 않습니다.
+
+## 주요 API
+
+| 기능 | 메서드와 경로 | 동작 |
+| --- | --- | --- |
+| [인증](app/api/auth.py) | `POST /api/auth/login` | 로그인 및 토큰 발급 |
+| [거점](app/api/locations.py) | `PUT /api/locations/my` | 내 활동 거점 수정 |
+| [공고](app/api/jobs.py) | `POST /api/jobs` | 구인 공고 등록 |
+| [일자리 검색](app/api/search.py) | `GET /api/search/jobs?range_m=3000` | 내 거점 중 한 곳에서 3km 이내인 모집 공고 조회 |
+| [시니어 검색](app/api/search.py) | `GET /api/search/seniors/{post_id}` | 공고 주변에서 활동하는 시니어 조회 |
+| [지원·제안](app/api/matches.py) | `POST /api/matches/apply` · `POST /api/matches/propose` | 매칭 요청 생성 |
+| [신고](app/api/report.py) | `POST /api/reports` | 사용자 신고 접수 |
+
+전체 요청 형식과 응답 예시는 서버를 실행한 뒤 [Swagger UI](http://127.0.0.1:8000/docs)에서 확인할 수 있습니다. 기존 클라이언트와의 호환을 위해 추천 경로는 `/api/recommand` 표기를 유지합니다.
+
+## 저장소 구조
+
+```text
+app/
+├── main.py              FastAPI 앱, 라우터 등록, DB 초기화
+├── api/                 기능별 라우터와 인증 의존성
+├── core/database.py     DB 연결과 요청별 세션
+├── db/seed.py           태그 분류와 초기 데이터
+├── models.py            SQLAlchemy 테이블과 관계
+├── schemas.py           Pydantic 요청·응답 모델
+└── utils/               태그 추출과 문장 임베딩
+benchmarks/              반경 검색 검증 코드, 측정 기록과 실행 계획
+mock_frontend/           API 호출용 Dart 예제
+sql/                     기존 DB의 공간 좌표와 인덱스 정비
+```
+
+## 로컬 실행
+
+> [!IMPORTANT]
+> 세모톤 시연용으로 인증번호 검증을 단순화한 버전입니다. 로컬 테스트에는 가상 데이터를 사용하고 공개 서비스에 배포하기 전에 인증 절차를 교체하세요.
+
+**1. 환경 준비**
+
+Python 3.12와 PostGIS·pgvector 확장을 설치할 수 있는 PostgreSQL을 준비합니다. 아래 명령은 저장소 루트에서 실행합니다.
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements-app.txt
+cp .env.example .env
+```
+
+PowerShell에서는 가상환경 활성화에 `.\.venv\Scripts\Activate.ps1`, 파일 복사에 `Copy-Item .env.example .env`를 사용합니다.
+
+**2. DB와 환경변수 설정**
+
+빈 개발용 DB를 만들고 [환경변수 예시](.env.example)를 참고해 `.env`를 채웁니다. [앱 시작 코드](app/main.py)가 `postgis`와 `vector` 확장 및 테이블을 생성합니다. 실행 계정에 확장 생성 권한이 없다면 DB 관리자가 미리 활성화해야 합니다.
+
+| 변수 | 설정 |
+| --- | --- |
+| `DATABASE_URL` | 개발용 PostgreSQL 연결 주소 |
+| `SECRET_KEY`, `ALGORITHM`, `ACCESS_TOKEN_EXPIRE_MINUTES` | 로컬 전용 임의 비밀키, 토큰 알고리즘과 만료 시간 |
+| `GEMINI_API_KEY`, `USE_MOCK_AI` | Gemini 키와 시연용 태그 사용 여부. 모의 태그 사용 시에도 시작 단계에서 클라이언트를 생성합니다. |
+| `HUGGINGFACE_TOKEN` | 모델 로드 전 Hugging Face 인증에 사용할 토큰 |
+
+**3. 서버 시작**
+
+```bash
+python -m uvicorn app.main:app --reload
+```
+
+첫 실행 시 `jhgan/ko-sbert-sts` 모델을 내려받습니다. 시작 로그에서 DB 초기화 결과를 확인한 뒤 [API 문서](http://127.0.0.1:8000/docs)를 엽니다. 검색만 실험할 때는 [벤치마크 안내](benchmarks/README.md)를 따르면 AI 모델과 API 키 없이 실행할 수 있습니다.
+
+## 업데이트
+
+**2026.12 · 반경 검색 개선** — 대회 이후 Codex와 함께 거리 계산을 PostGIS로 옮겼습니다. 로컬 합성 공고 10만 건에서 반경 15km 검색 함수의 7회 중앙값은 **3,553.6ms → 49.4ms**였고 공고 ID 1,450개가 일치했습니다. [실험 설계 및 결과](benchmarks/README.md) · [기존 DB 적용 SQL](sql/search.sql)
 
 ## 팀과 역할
 
@@ -69,3 +133,7 @@ PowerShell에서는 `$env:SEARCH_TEST_URL = 'postgresql://localhost/seenear_test
 | **Frontend** | **김현수** | **Leaflet 기반 위치 시각화**, 실시간 지오펜싱 UI 구현 및 지도 기반 일감 탐색 로직 개발 |
 | **UI/UX Design** | **최수현** | 시니어 사용자 중심의 **High-Contrast 인터페이스** 및 지도 시각화 디자인 시스템 구축 |
 | **Project Manager** | **홍지욱** | **비즈니스 모델(BM) 수립**, 지역 복지관 파트너십 전략 기획 및 서비스 철학 정의 |
+
+## 라이선스
+
+[MIT License](LICENSE)

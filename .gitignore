@@ -10,3 +10,9 @@ venv/
 # 테스트 결과
 .pytest_cache/
 /radius-results.json
+
+# Local environments and generated Dart metadata
+.venv/
+.env.*
+!.env.example
+.dart_tool/

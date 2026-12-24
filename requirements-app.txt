@@ -1,0 +1,7 @@
+-r requirements.txt
+
+# Tag extraction and local sentence embeddings
+google-genai
+sentence-transformers
+huggingface-hub
+torch
