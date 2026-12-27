@@ -45,7 +45,7 @@ flowchart LR
 
 **지원과 제안**
 
-시니어가 지원하든 구인자가 제안하든 [매칭 API](app/api/matches.py)는 같은 `matchings` 테이블에 공고와 시니어를 연결합니다. 상태 변경과 완료 처리는 매칭 ID를 기준으로 하고, 알림은 사용자별로 조회합니다.
+시니어가 지원하든 구인자가 제안하든 [매칭 API](app/api/matches.py)는 같은 `matchings` 테이블에 공고와 시니어를 연결합니다. 지원은 공고 주인이, 제안은 제안받은 시니어가 수락하거나 거절합니다. 같은 공고에 요청이 동시에 들어와도 한 명만 수락되도록 공고 행을 잠그고 차례로 처리합니다.
 
 **태그와 임베딩**
 
@@ -77,8 +77,9 @@ app/
 ├── schemas.py           Pydantic 요청·응답 모델
 └── utils/               태그 추출과 문장 임베딩
 benchmarks/              반경 검색 검증 코드, 측정 기록과 실행 계획
+tests/                   실제 PostgreSQL에서 실행하는 API 테스트
 mock_frontend/           API 호출용 Dart 예제
-sql/                     기존 DB의 공간 좌표와 인덱스 정비
+sql/                     기존 DB에 적용할 좌표, 인덱스, 중복 방지 SQL
 ```
 
 ## 로컬 실행
@@ -118,7 +119,19 @@ python -m uvicorn app.main:app --reload
 
 첫 실행 시 `jhgan/ko-sbert-sts` 모델을 내려받습니다. 시작 로그에서 DB 초기화 결과를 확인한 뒤 [API 문서](http://127.0.0.1:8000/docs)를 엽니다. 검색만 실험할 때는 [벤치마크 안내](benchmarks/README.md)를 따르면 AI 모델과 API 키 없이 실행할 수 있습니다.
 
+**4. 테스트**
+
+이름이 `_test`로 끝나는 빈 DB를 만들고 실행합니다. 테스트마다 테이블을 지웠다가 다시 만드므로 다른 데이터가 있는 DB는 사용하지 마세요. AI 모델과 API 키는 필요하지 않습니다.
+
+```bash
+createdb seenear_test
+export TEST_DATABASE_URL='postgresql+psycopg2://localhost:5432/seenear_test'
+python -m pytest
+```
+
 ## 업데이트
+
+**2026.12 · 매칭 권한과 중복 처리 수정**: 관계없는 사용자가 매칭을 수락하거나 완료할 수 있던 문제와 동시에 지원하면 중복 저장되던 문제를 [테스트](tests/test_matches.py)로 재현하고 고쳤습니다. 이미 만든 DB에는 [중복 방지 SQL](sql/matching_unique.sql)을 한 번 적용합니다.
 
 **2026.12 · 반경 검색 개선** — 대회 이후 Codex와 함께 거리 계산을 PostGIS로 옮겼습니다. 로컬 합성 공고 10만 건에서 반경 15km 검색 함수의 7회 중앙값은 **3,553.6ms → 49.4ms**였고 공고 ID 1,450개가 일치했습니다. [실험 설계 및 결과](benchmarks/README.md) · [기존 DB 적용 SQL](sql/search.sql)
 

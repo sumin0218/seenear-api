@@ -1,5 +1,5 @@
 import uuid
-from sqlalchemy import Column, String, Integer, Boolean, Text, ForeignKey, DateTime, Date, Time, func, Enum, Float
+from sqlalchemy import Column, String, Integer, Boolean, Text, ForeignKey, DateTime, Date, Time, func, Enum, Float, UniqueConstraint
 from pgvector.sqlalchemy import Vector
 from sqlalchemy.dialects.postgresql import UUID, ARRAY
 from sqlalchemy.orm import relationship
@@ -114,6 +114,7 @@ class JobImage(Base):
 
 class Matching(Base):
     __tablename__ = "matchings"
+    __table_args__ = (UniqueConstraint("post_id", "senior_id", name="uq_matchings_post_senior"),)
     match_id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     post_id = Column(UUID(as_uuid=True), ForeignKey("job_posts.post_id"))
     senior_id = Column(UUID(as_uuid=True), ForeignKey("users.user_id"))

@@ -5,9 +5,46 @@ from app import models, schemas
 from app.api.deps import get_current_user
 from uuid import UUID
 from typing import List
-from math import radians, cos, sin, asin, sqrt
 
 router = APIRouter(prefix="/api/matches", tags=["matches"])
+
+
+# 같은 공고의 지원, 수락, 완료, 취소는 공고 행을 잠그고 차례로 처리한다.
+# 잠금을 기다리는 동안 값이 바뀔 수 있어 잠근 뒤의 최신 값을 다시 읽는다.
+def lock_job(db: Session, post_id: UUID) -> models.JobPost:
+    job = db.query(models.JobPost).filter(
+        models.JobPost.post_id == post_id
+    ).populate_existing().with_for_update().first()
+    if not job:
+        raise HTTPException(status_code=404, detail="존재하지 않는 공고입니다.")
+    return job
+
+
+# 매칭과 공고를 함께 잠그고, 시니어나 공고 주인이 아니면 막는다.
+def lock_match(db: Session, match_id: UUID, user: models.User):
+    match = db.query(models.Matching).filter(models.Matching.match_id == match_id).first()
+    if not match:
+        raise HTTPException(status_code=404, detail="매칭 정보를 찾을 수 없습니다.")
+
+    job = lock_job(db, match.post_id)
+    if user.user_id not in (match.senior_id, job.requester_id):
+        raise HTTPException(status_code=403, detail="이 매칭을 변경할 권한이 없습니다.")
+
+    db.refresh(match)
+    return match, job
+
+
+# 새 지원과 제안은 모집 중인 공고에 시니어마다 한 번만 받는다.
+def check_new_match(db: Session, job: models.JobPost, senior_id: UUID):
+    existing = db.query(models.Matching).filter(
+        models.Matching.post_id == job.post_id,
+        models.Matching.senior_id == senior_id
+    ).first()
+    if existing:
+        raise HTTPException(status_code=400, detail="이미 지원(또는 제안)된 공고입니다.")
+    if job.status != "OPEN":
+        raise HTTPException(status_code=409, detail="모집이 끝난 공고입니다.")
+
 
 # [POST] 시니어가 특정 공고에 지원하기
 @router.post("/apply", response_model=schemas.MatchResponse)
@@ -19,18 +56,8 @@ def apply_job(
     if current_user.role != "SENIOR":
         raise HTTPException(status_code=403, detail="시니어만 공고에 지원할 수 있습니다.")
 
-    # 공고 존재 확인
-    job = db.query(models.JobPost).filter(models.JobPost.post_id == payload.post_id).first()
-    if not job:
-        raise HTTPException(status_code=404, detail="존재하지 않는 공고입니다.")
-
-    # 이미 지원했는지 확인
-    existing = db.query(models.Matching).filter(
-        models.Matching.post_id == payload.post_id,
-        models.Matching.senior_id == current_user.user_id
-    ).first()
-    if existing:
-        raise HTTPException(status_code=400, detail="이미 지원(또는 제안)된 공고입니다.")
+    job = lock_job(db, payload.post_id)
+    check_new_match(db, job, current_user.user_id)
 
     # 1) 매칭 생성
     new_match = models.Matching(
@@ -65,9 +92,14 @@ def propose_job(
     if current_user.role != "REQUESTER":
         raise HTTPException(status_code=403, detail="요청자만 제안할 수 있습니다.")
 
-    job = db.query(models.JobPost).filter(models.JobPost.post_id == payload.post_id).first()
-    if not job or job.requester_id != current_user.user_id:
+    job = lock_job(db, payload.post_id)
+    if job.requester_id != current_user.user_id:
         raise HTTPException(status_code=403, detail="본인의 공고에만 제안할 수 있습니다.")
+
+    senior = db.query(models.SeniorProfile).filter(models.SeniorProfile.user_id == payload.senior_id).first()
+    if not senior:
+        raise HTTPException(status_code=404, detail="시니어를 찾을 수 없습니다.")
+    check_new_match(db, job, payload.senior_id)
 
     # 1) 매칭 생성
     new_match = models.Matching(
@@ -100,21 +132,25 @@ def update_match_status(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_current_user)
 ):
-    match = db.query(models.Matching).filter(models.Matching.match_id == match_id).first()
-    if not match:
-        raise HTTPException(status_code=404, detail="매칭 정보를 찾을 수 없습니다.")
+    if payload.status not in ("ACCEPTED", "REJECTED"):
+        raise HTTPException(status_code=400, detail="수락 또는 거절만 요청할 수 있습니다.")
 
-    job = db.query(models.JobPost).filter(models.JobPost.post_id == match.post_id).first()
+    match, job = lock_match(db, match_id, current_user)
 
-    if match.status == "DONE":
-        raise HTTPException(status_code=400, detail="완료된 매칭은 상태를 변경할 수 없습니다.")
-    
+    # 지원은 공고 주인이, 제안은 제안받은 시니어가 결정한다.
+    decider_id = job.requester_id if match.proposed_by == "SENIOR" else match.senior_id
+    if current_user.user_id != decider_id:
+        raise HTTPException(status_code=403, detail="요청을 받은 사람만 수락하거나 거절할 수 있습니다.")
+    if match.status != "WAITING":
+        raise HTTPException(status_code=409, detail="이미 처리된 요청입니다.")
+
     if payload.status == "ACCEPTED":
+        if job.status != "OPEN":
+            raise HTTPException(status_code=409, detail="모집이 끝난 공고입니다.")
         match.status = "ACCEPTED"
         job.status = "MATCHED" # 공고 상태 변경
         
-        # [추가] 수락 시 해당 공고(post_id)와 관련된 모든 '대기중' 알림 삭제 (정리 로직)
-        # 이 매칭뿐만 아니라 다른 지원자들에 대한 알림도 더 이상 필요 없으므로 정리합니다.
+        # 처리한 요청의 알림을 지운다. 수락이 취소될 수 있으므로 다른 지원자의 알림은 남긴다.
         db.query(models.Notification).filter(
             models.Notification.related_id == match_id
         ).delete()
@@ -161,13 +197,11 @@ def complete_job(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_current_user)
 ):
-    match = db.query(models.Matching).filter(models.Matching.match_id == match_id).first()
-    if not match or match.status != "ACCEPTED":
-        raise HTTPException(status_code=400, detail="종료할 수 있는 활성화된 매칭이 아닙니다.")
+    # 앱의 '일 종료' 버튼이 시니어 화면에도 있어 두 당사자 모두 종료할 수 있다.
+    match, job = lock_match(db, match_id, current_user)
+    if match.status != "ACCEPTED":
+        raise HTTPException(status_code=409, detail="종료할 수 있는 활성화된 매칭이 아닙니다.")
 
-    job = db.query(models.JobPost).filter(models.JobPost.post_id == match.post_id).first()
-    
-    # 종료 권한 체크 (보통 요청자가 종료를 누르거나, 둘 다 가능하게 설정)
     match.status = "DONE"
     job.status = "DONE"
 
@@ -230,16 +264,10 @@ def cancel_match(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_current_user)
 ):
-    match = db.query(models.Matching).filter(models.Matching.match_id == match_id).first()
-    if not match or match.status != "ACCEPTED":
-        raise HTTPException(status_code=400, detail="취소할 수 있는 활성화된 매칭이 아닙니다.")
+    match, job = lock_match(db, match_id, current_user)
+    if match.status != "ACCEPTED":
+        raise HTTPException(status_code=409, detail="취소할 수 있는 활성화된 매칭이 아닙니다.")
 
-    job = db.query(models.JobPost).filter(models.JobPost.post_id == match.post_id).first()
-    
-    # 취소 권한 체크 (시니어 또는 요청자 중 해당 매칭에 포함된 사용자만 가능)
-    if current_user.user_id not in [match.senior_id, job.requester_id]:
-        raise HTTPException(status_code=403, detail="매칭 취소 권한이 없습니다.")
-    
     match.status = "CANCELED"
     job.status = "OPEN" # 공고 상태 원복
     

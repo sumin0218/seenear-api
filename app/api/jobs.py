@@ -10,6 +10,8 @@ from app.api.deps import get_current_user
 from app.utils.ai_tags import extract_job_post_tags
 from app.utils.vector_embedding import get_embedding
 
+from app.api.matches import lock_job
+from app.db.cleanup import delete_jobs
 from app.db.seed import TAGS_DATA
 
 
@@ -47,14 +49,8 @@ def create_job(
     if current_user.role != "REQUESTER":
         raise HTTPException(status_code=403, detail="요청자만 공고를 등록할 수 있습니다.")
 
-# 1. 변수 초기화 (중요: 에러 방지)
-    final_main_tags = payload.main_tags[0] if payload.main_tags else None
-    final_sub_tags = payload.sub_tags if payload.sub_tags else extract_job_post_tags(payload.content)
-
-    # 3) Job 생성 (AI 태그 추출 포함)
-
     # 1. 서브 태그 리스트 준비 (사용자 입력 또는 AI 추출)
-    raw_sub_tags = payload.sub_tags if payload.sub_tags else extract_job_post_tags(payload.bio_summary)
+    raw_sub_tags = payload.sub_tags if payload.sub_tags else extract_job_post_tags(payload.content)
 
     # 2. 서브 태그 자체에서도 중복 제거 및 공백 제거
     final_sub_tags = list(set(tag.strip() for tag in raw_sub_tags))
@@ -140,6 +136,15 @@ def update_job(
         raise HTTPException(status_code=403, detail="권한이 없거나 공고가 없습니다.")
 
     update_data = payload.dict(exclude_unset=True)
+
+    # 매칭 상태는 수락·완료·취소 API로만 바뀐다. 여기서는 모집을 닫거나 다시 여는 것만 받는다.
+    if "status" in update_data:
+        if update_data["status"] not in ("OPEN", "EXPIRED"):
+            raise HTTPException(status_code=400, detail="모집 중 또는 마감으로만 바꿀 수 있습니다.")
+        job = lock_job(db, post_id)
+        if job.status not in ("OPEN", "EXPIRED"):
+            raise HTTPException(status_code=409, detail="매칭된 공고의 상태는 직접 바꿀 수 없습니다.")
+
     for key, value in update_data.items():
         setattr(job, key, value)
     
@@ -161,6 +166,13 @@ def delete_job(
     if not job or job.requester_id != current_user.user_id:
         raise HTTPException(status_code=403, detail="권한이 없거나 공고가 없습니다.")
     
-    db.delete(job)
+    lock_job(db, post_id)
+    in_progress = db.query(models.Matching).filter(
+        models.Matching.post_id == post_id, models.Matching.status == "ACCEPTED"
+    ).first()
+    if in_progress:
+        raise HTTPException(status_code=409, detail="진행 중인 매칭을 끝내거나 취소한 뒤 삭제할 수 있습니다.")
+
+    delete_jobs(db, [post_id])
     db.commit()
     return {"message": "삭제 완료"}

@@ -1,9 +1,10 @@
-from pydantic import BaseModel, Field, EmailStr, HttpUrl
+from pydantic import BaseModel, Field, EmailStr, HttpUrl, field_validator
 from pgvector.sqlalchemy import Vector
 from typing import List, Optional
 from uuid import UUID
 from datetime import date, time, datetime
 from enum import Enum
+from zoneinfo import ZoneInfo
 
 # --- 공통 Enums ---
 class UserRole(str, Enum):
@@ -92,8 +93,10 @@ class LocationBase(BaseModel):
     longitude: float
     is_primary: Optional[bool] = False
 
+# 저장할 때만 범위를 검사한다. 이미 저장된 값을 조회할 때는 막지 않는다.
 class LocationCreate(LocationBase):
-    pass
+    latitude: float = Field(..., ge=-90, le=90)
+    longitude: float = Field(..., ge=-180, le=180)
 
 class LocationResponse(LocationBase):
     location_id: UUID
@@ -105,7 +108,7 @@ class LocationListResponse(BaseModel):
     locations: List[LocationResponse]
 
 class LocationUpdateList(BaseModel):
-    locations: List[LocationBase]
+    locations: List[LocationCreate]
 
 # 시니어 가입/수정
 class SeniorCreate(BaseModel):
@@ -133,7 +136,7 @@ class SeniorUpdate(BaseModel):
     profile_icon: Optional[str] = None
     embedding: List[float] = []
 
-    locations: Optional[List[LocationCreate]] = None
+    locations: Optional[List[LocationCreate]] = Field(None, min_length=1, max_length=3)
 
 # 시니어 상세 응답 (위치 정보 포함)
 class SeniorDetailResponse(BaseModel):
@@ -189,12 +192,19 @@ class JobPostCreate(BaseModel):
     thumbnail_url: Optional[str] = None
     job_date: date
     start_time: time
-    latitude: float
-    longitude: float
+    latitude: float = Field(..., ge=-90, le=90)
+    longitude: float = Field(..., ge=-180, le=180)
     location_name: str
-    reward: int = 0
+    reward: int = Field(0, ge=0)
     embedding: List[float] = []
     image_urls: List[str] = []
+
+    @field_validator("job_date")
+    @classmethod
+    def not_past(cls, value: date) -> date:
+        if value < datetime.now(ZoneInfo("Asia/Seoul")).date():
+            raise ValueError("지난 날짜는 등록할 수 없습니다.")
+        return value
 
 class JobPostUpdate(BaseModel):
     title: Optional[str] = None

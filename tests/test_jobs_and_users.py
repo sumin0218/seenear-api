@@ -152,3 +152,16 @@ def test_진행_중인_일이_있으면_탈퇴할_수_없다(api, who):
     users = {"owner": api.requester(), "senior": api.senior()}
     api.accepted(users["owner"], users["senior"])
     assert api.withdraw(users[who]).status_code == 409
+
+
+# --- 프로필 수정 ---
+
+
+def test_역할에_맞는_프로필만_수정한다(api):
+    senior, owner = api.senior(), api.requester()
+    res = api.call("PATCH", "/api/auth/me", senior, name="새 이름", locations=[location()])
+    assert (res.status_code, res.json()["name"]) == (200, "새 이름")
+    assert len(api.call("GET", "/api/locations/my", senior).json()["locations"]) == 1
+
+    res = api.call("PATCH", "/api/auth/me", owner, nickname="새 별명")
+    assert (res.status_code, res.json()["nickname"]) == (200, "새 별명")
