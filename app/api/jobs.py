@@ -1,7 +1,5 @@
-from fastapi import APIRouter, Depends, HTTPException, status, Query
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from sqlalchemy import func
-from geoalchemy2.elements import WKTElement
 from typing import List
 from app.core.database import get_db
 from app import models, schemas

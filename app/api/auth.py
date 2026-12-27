@@ -5,11 +5,10 @@ from typing import Union
 from uuid import UUID
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
-from geoalchemy2.elements import WKTElement
 from app.core.database import get_db
 from app import models, schemas
 from app.api.deps import get_current_user 
-from jose import jwt
+import jwt
 from datetime import datetime, timedelta
 from dotenv import load_dotenv
 from app.utils.ai_tags import extract_senior_tags
@@ -176,9 +175,6 @@ def signup_senior(payload: schemas.SeniorCreate, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(new_profile)
 
-    # 4. 토큰 생성 및 반환
-    access_token = create_access_token(data={"sub": str(new_user.user_id)})
-    
     # DB 객체 조회 및 Pydantic 모델 변환
     db_profile = db.query(models.SeniorProfile).filter(models.SeniorProfile.user_id == new_user.user_id).first()
     result = schemas.SeniorDetailResponse.model_validate(db_profile)
