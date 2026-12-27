@@ -1,0 +1,17 @@
+# 새 버전은 7일 기다린 뒤 PR을 올린다. 악성 버전이 섞였을 때 발견될 시간을 두기 위해서다.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /
+    schedule: {interval: weekly, day: monday, timezone: Asia/Seoul}
+    cooldown: {default-days: 7}
+    groups:
+      python-minor:
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: {interval: weekly, day: monday, timezone: Asia/Seoul}
+    cooldown: {default-days: 7}
+    groups:
+      actions:
+        patterns: ['*']

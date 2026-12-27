@@ -1,15 +1,11 @@
-from fastapi import APIRouter, Depends, HTTPException, status
-from typing import Union
+from fastapi import APIRouter, Depends, HTTPException
 from uuid import UUID
 from sqlalchemy.orm import Session
 from geoalchemy2.elements import WKTElement
 from app.core.database import get_db
 from app import models, schemas
 from app.api.deps import get_current_user 
-from jose import jwt
-from datetime import datetime, timedelta
 from dotenv import load_dotenv
-import os
 
 load_dotenv()
 

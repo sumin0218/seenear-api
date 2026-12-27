@@ -1,4 +1,3 @@
-import torch
 from sentence_transformers import SentenceTransformer
 from huggingface_hub import login
 from sqlalchemy.orm import Session

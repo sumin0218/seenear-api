@@ -121,13 +121,16 @@ python -m uvicorn app.main:app --reload
 
 **4. 테스트**
 
-이름이 `_test`로 끝나는 빈 DB를 만들고 실행합니다. 테스트마다 테이블을 지웠다가 다시 만드므로 다른 데이터가 있는 DB는 사용하지 마세요. AI 모델과 API 키는 필요하지 않습니다.
+먼저 `python -m pip install -r requirements-dev.txt`로 테스트 도구를 설치합니다. 이름이 `_test`로 끝나는 빈 DB를 만들고 실행합니다. 테스트마다 테이블을 지웠다가 다시 만드므로 다른 데이터가 있는 DB는 사용하지 마세요. AI 모델과 API 키는 필요하지 않습니다.
 
 ```bash
 createdb seenear_test
 export TEST_DATABASE_URL='postgresql+psycopg2://localhost:5432/seenear_test'
 python -m pytest
+ruff check .
 ```
+
+PR을 올리면 GitHub Actions가 같은 테스트와 코드 검사를 실행하고, 비밀값(gitleaks), 라이브러리 취약점(pip-audit), 코드 취약점(CodeQL)을 확인합니다.
 
 ## 업데이트
 

@@ -1,0 +1,5 @@
+target-version = "py312"
+
+[lint]
+# 문법 오류, 없는 이름, 쓰지 않는 코드를 찾는다.
+select = ["E9", "F"]
