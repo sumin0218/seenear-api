@@ -2,6 +2,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, status
 from fastapi.exceptions import RequestValidationError
 from pydantic import ValidationError
 from typing import Union
+from uuid import UUID
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 from geoalchemy2.elements import WKTElement
@@ -299,6 +300,29 @@ def update_my_profile(
     raise HTTPException(status_code=400, detail="업데이트할 수 없는 유저 유형입니다.")
 
 
+# 사용자와 관련된 모든 공고를 잠근다. 다른 API와 같은 공고, 사용자 순서로 잠가 교착을 피한다.
+def lock_user_and_jobs(db: Session, uid: UUID):
+    job, match = models.JobPost, models.Matching
+    joined = db.query(match.post_id).filter(match.senior_id == uid)
+    related = db.query(job.post_id).filter(
+        or_(job.requester_id == uid, job.post_id.in_(joined))
+    ).order_by(job.post_id)
+
+    for _ in range(3):
+        locked = {row.post_id for row in related.with_for_update()}
+        user = db.query(models.User.user_id).filter(models.User.user_id == uid).with_for_update().first()
+        if not user:
+            raise HTTPException(status_code=404, detail="이미 탈퇴한 사용자입니다.")
+
+        # 사용자를 잠근 뒤에는 새 공고나 매칭이 생기지 않는다.
+        # 그 직전에 생긴 공고가 있으면 잠금을 모두 풀고 처음부터 다시 잠근다.
+        if {row.post_id for row in related} <= locked:
+            return
+        db.rollback()
+
+    raise HTTPException(status_code=409, detail="처리 중인 요청이 있습니다. 잠시 후 다시 시도해주세요.")
+
+
 # [DELETE] 회원 탈퇴 처리 (OTP 인증 후 모든 데이터 삭제)
     # 프로필과 거점은 CASCADE로 지워지고, 공고·매칭·신고는 먼저 직접 지운다.
 @router.delete("/me")
@@ -309,12 +333,7 @@ def delete_my_profile(payload: schemas.OTPVerify, current_user: models.User = De
     uid = current_user.user_id
     job, match = models.JobPost, models.Matching
 
-    # 공고, 사용자 순서로 잠가 처리 중에 새 지원이나 수락이 끼어들지 않게 한다.
-    joined = db.query(match.post_id).filter(match.senior_id == uid)
-    db.query(job.post_id).filter(
-        or_(job.requester_id == uid, job.post_id.in_(joined))
-    ).order_by(job.post_id).with_for_update().all()
-    db.query(models.User.user_id).filter(models.User.user_id == uid).with_for_update().all()
+    lock_user_and_jobs(db, uid)
 
     own_jobs = [row.post_id for row in db.query(job.post_id).filter(job.requester_id == uid)]
     mine = or_(match.senior_id == uid, match.post_id.in_(own_jobs))

@@ -30,7 +30,12 @@ def lock_match(db: Session, match_id: UUID, user: models.User):
     if user.user_id not in (match.senior_id, job.requester_id):
         raise HTTPException(status_code=403, detail="이 매칭을 변경할 권한이 없습니다.")
 
-    db.refresh(match)
+    # 잠금을 기다리는 동안 탈퇴나 공고 삭제로 매칭이 지워졌을 수 있다.
+    match = db.query(models.Matching).filter(
+        models.Matching.match_id == match_id
+    ).populate_existing().first()
+    if not match:
+        raise HTTPException(status_code=404, detail="매칭 정보를 찾을 수 없습니다.")
     return match, job
 
 
