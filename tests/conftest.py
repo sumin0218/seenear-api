@@ -1,12 +1,10 @@
 """실제 PostgreSQL(PostGIS, pgvector)에서 API를 호출하는 테스트 설정.
 
 테이블을 지웠다가 다시 만들기 때문에 이름이 `_test`로 끝나는 DB에서만 실행한다.
-AI 모델과 외부 API는 호출하지 않도록 가짜 함수로 바꾼다.
+AI 모델과 외부 API는 호출하지 않는다.
 """
 
 import os
-import sys
-import types
 from datetime import datetime, timedelta
 from itertools import count
 from zoneinfo import ZoneInfo
@@ -25,23 +23,21 @@ os.environ.update(
     SECRET_KEY="test-only-secret-key-that-is-long-enough",
     ALGORITHM="HS256",
     ACCESS_TOKEN_EXPIRE_MINUTES="60",
+    GEMINI_API_KEY="",
+    USE_MOCK_AI="False",
 )
 
-from app.db.seed import SUB_TAGS  # noqa: E402
-
-ai_tags = types.ModuleType("app.utils.ai_tags")
-ai_tags.extract_senior_tags = lambda text: SUB_TAGS[:2] if text else []
-ai_tags.extract_job_post_tags = lambda text: SUB_TAGS[:2] if text else []
-embedding = types.ModuleType("app.utils.vector_embedding")
-embedding.get_embedding = lambda text: [0.1] * 768
-sys.modules["app.utils.ai_tags"] = ai_tags
-sys.modules["app.utils.vector_embedding"] = embedding
-
+from alembic import command  # noqa: E402
+from alembic.config import Config  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy import text  # noqa: E402
 
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
+from app.core.tag_catalog import SUB_TAGS  # noqa: E402
 from app.main import app  # noqa: E402
+from app.utils import vector_embedding  # noqa: E402
 
+ALEMBIC = Config("alembic.ini")
 TAG = SUB_TAGS[0]
 TOMORROW = (datetime.now(ZoneInfo("Asia/Seoul")) + timedelta(days=1)).date().isoformat()
 
@@ -137,14 +133,34 @@ def job_body(**changes):
     }
 
 
-@pytest.fixture
-def api():
+def reset_schema():
+    """앱 테이블을 모두 지우고 마이그레이션으로 다시 만든다."""
     Base.metadata.drop_all(engine)
-    Base.metadata.create_all(engine)
+    with engine.begin() as connection:
+        connection.execute(text("DROP TABLE IF EXISTS alembic_version"))
+    command.upgrade(ALEMBIC, "head")
+
+
+@pytest.fixture(scope="session")
+def schema():
+    reset_schema()
+
+
+@pytest.fixture(autouse=True)
+def no_model(monkeypatch):
+    """개발자 PC에 AI 라이브러리가 있어도 모델을 내려받지 않는다."""
+    monkeypatch.setattr(vector_embedding, "_load_model", lambda: None)
+
+
+@pytest.fixture
+def api(schema):
+    names = ", ".join(table.name for table in Base.metadata.sorted_tables)
+    with engine.begin() as connection:
+        connection.execute(text(f"TRUNCATE {names} CASCADE"))
     return Api()
 
 
 @pytest.fixture
-def db():
+def db(schema):
     with SessionLocal() as session:
         yield session

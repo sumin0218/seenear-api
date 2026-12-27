@@ -45,11 +45,11 @@ flowchart LR
 
 **지원과 제안**
 
-시니어가 지원하든 구인자가 제안하든 [매칭 API](app/api/matches.py)는 같은 `matchings` 테이블에 공고와 시니어를 연결합니다. 지원은 공고 주인이, 제안은 제안받은 시니어가 수락하거나 거절합니다. 같은 공고에 요청이 동시에 들어와도 한 명만 수락되도록 공고 행을 잠그고 차례로 처리합니다.
+시니어가 지원하든 구인자가 제안하든 [매칭 규칙](app/services/matching.py)은 같은 `matchings` 테이블에 공고와 시니어를 연결합니다. 지원은 공고 주인이, 제안은 제안받은 시니어가 수락하거나 거절합니다. 같은 공고에 요청이 동시에 들어와도 한 명만 수락되도록 공고 행을 잠그고 차례로 처리합니다.
 
 **태그와 임베딩**
 
-[Gemini](app/utils/ai_tags.py)로 자기소개와 업무 설명에서 태그를 추출하고 [Ko-SBERT](app/utils/vector_embedding.py)로 만든 벡터를 저장합니다. 현재 [추천 API](app/api/recommand.py)는 반경 내 후보를 반환합니다. 공고 추천에는 시니어의 관심 태그가 필요하며, 벡터 유사도 순으로 정렬하는 기능은 연결되어 있지 않습니다.
+[Gemini](app/utils/ai_tags.py)로 자기소개와 업무 설명에서 태그를 추출하고 [Ko-SBERT](app/utils/vector_embedding.py)로 만든 벡터를 저장합니다. AI 라이브러리나 키가 없으면 태그는 직접 골라야 하고 벡터는 비워 두며, 나머지 기능은 그대로 동작합니다. 현재 [추천 API](app/api/recommand.py)는 반경 내 후보를 반환합니다. 공고 추천에는 시니어의 관심 태그가 필요하며, 벡터 유사도 순으로 정렬하는 기능은 연결되어 있지 않습니다.
 
 ## 주요 API
 
@@ -69,17 +69,18 @@ flowchart LR
 
 ```text
 app/
-├── main.py              FastAPI 앱, 라우터 등록, DB 초기화
-├── api/                 기능별 라우터와 인증 의존성
-├── core/database.py     DB 연결과 요청별 세션
-├── db/seed.py           태그 분류와 초기 데이터
+├── main.py              FastAPI 앱과 라우터 등록
+├── api/                 요청을 받고 응답을 돌려주는 라우터
+├── services/            매칭, 탈퇴, 태그 규칙
+├── core/                설정, DB 연결, 토큰, 태그 목록
+├── db/cleanup.py        공고와 매칭을 연결된 데이터까지 삭제
 ├── models.py            SQLAlchemy 테이블과 관계
 ├── schemas.py           Pydantic 요청·응답 모델
 └── utils/               태그 추출과 문장 임베딩
-benchmarks/              반경 검색 검증 코드, 측정 기록과 실행 계획
+migrations/              DB 변경 기록 (Alembic)
 tests/                   실제 PostgreSQL에서 실행하는 API 테스트
+benchmarks/              반경 검색 검증 코드, 측정 기록과 실행 계획
 mock_frontend/           API 호출용 Dart 예제
-sql/                     기존 DB에 적용할 좌표, 인덱스, 중복 방지 SQL
 ```
 
 ## 로컬 실행
@@ -94,22 +95,29 @@ Python 3.12와 PostGIS·pgvector 확장을 설치할 수 있는 PostgreSQL을 �
 ```bash
 python -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements-app.txt
+python -m pip install -r requirements.txt
 cp .env.example .env
 ```
 
-PowerShell에서는 가상환경 활성화에 `.\.venv\Scripts\Activate.ps1`, 파일 복사에 `Copy-Item .env.example .env`를 사용합니다.
+태그 추출과 임베딩까지 쓰려면 `requirements-app.txt`도 설치합니다. PowerShell에서는 가상환경 활성화에 `.\.venv\Scripts\Activate.ps1`, 파일 복사에 `Copy-Item .env.example .env`를 사용합니다.
 
 **2. DB와 환경변수 설정**
 
-빈 개발용 DB를 만들고 [환경변수 예시](.env.example)를 참고해 `.env`를 채웁니다. [앱 시작 코드](app/main.py)가 `postgis`와 `vector` 확장 및 테이블을 생성합니다. 실행 계정에 확장 생성 권한이 없다면 DB 관리자가 미리 활성화해야 합니다.
+빈 개발용 DB를 만들고 [환경변수 예시](.env.example)를 참고해 `.env`를 채웁니다. 아래 명령이 `postgis`와 `vector` 확장 및 테이블을 만듭니다. 실행 계정에 확장 생성 권한이 없다면 DB 관리자가 미리 활성화해야 합니다.
 
 | 변수 | 설정 |
 | --- | --- |
 | `DATABASE_URL` | 개발용 PostgreSQL 연결 주소 |
-| `SECRET_KEY`, `ALGORITHM`, `ACCESS_TOKEN_EXPIRE_MINUTES` | 로컬 전용 임의 비밀키, 토큰 알고리즘과 만료 시간 |
-| `GEMINI_API_KEY`, `USE_MOCK_AI` | Gemini 키와 시연용 태그 사용 여부. 모의 태그 사용 시에도 시작 단계에서 클라이언트를 생성합니다. |
-| `HUGGINGFACE_TOKEN` | 모델 로드 전 Hugging Face 인증에 사용할 토큰 |
+| `SECRET_KEY` | 로컬 전용 임의 비밀키. `python -c "import secrets; print(secrets.token_hex(32))"`로 생성 |
+| `ALGORITHM`, `ACCESS_TOKEN_EXPIRE_MINUTES` | 토큰 알고리즘과 만료 시간. 비우지 말고 예시 값을 그대로 써도 됩니다. |
+| `GEMINI_API_KEY`, `USE_MOCK_AI` | 선택. Gemini 키와 시연용 태그 사용 여부 |
+| `HUGGINGFACE_TOKEN` | 선택. 모델을 내려받을 때 쓸 Hugging Face 토큰 |
+
+```bash
+alembic upgrade head
+```
+
+예전 버전의 서버가 테이블을 만든 DB라면 `alembic stamp 0001`을 한 번 실행한 뒤 `alembic upgrade head`를 실행합니다. 운영 DB는 먼저 백업하세요. 중복 매칭이 있으면 지우지 않고 멈추므로 정리한 뒤 다시 실행합니다.
 
 **3. 서버 시작**
 
@@ -117,11 +125,11 @@ PowerShell에서는 가상환경 활성화에 `.\.venv\Scripts\Activate.ps1`, �
 python -m uvicorn app.main:app --reload
 ```
 
-첫 실행 시 `jhgan/ko-sbert-sts` 모델을 내려받습니다. 시작 로그에서 DB 초기화 결과를 확인한 뒤 [API 문서](http://127.0.0.1:8000/docs)를 엽니다. 검색만 실험할 때는 [벤치마크 안내](benchmarks/README.md)를 따르면 AI 모델과 API 키 없이 실행할 수 있습니다.
+[API 문서](http://127.0.0.1:8000/docs)에서 확인합니다. AI 라이브러리를 설치했다면 첫 가입이나 공고 등록 때 `jhgan/ko-sbert-sts` 모델을 내려받아 시간이 걸립니다.
 
 **4. 테스트**
 
-먼저 `python -m pip install -r requirements-dev.txt`로 테스트 도구를 설치합니다. 이름이 `_test`로 끝나는 빈 DB를 만들고 실행합니다. 테스트마다 테이블을 지웠다가 다시 만드므로 다른 데이터가 있는 DB는 사용하지 마세요. AI 모델과 API 키는 필요하지 않습니다.
+먼저 `python -m pip install -r requirements-dev.txt`로 테스트 도구를 설치합니다. 이름이 `_test`로 끝나는 빈 DB를 만들고 실행합니다. 테이블을 지우고 다시 만들며 테스트마다 데이터를 비우므로 다른 데이터가 있는 DB는 사용하지 마세요. AI 모델과 API 키는 필요하지 않습니다.
 
 ```bash
 createdb seenear_test
@@ -134,9 +142,11 @@ PR을 올리면 GitHub Actions가 같은 테스트와 코드 검사를 실행하
 
 ## 업데이트
 
-**2026.12 · 매칭 권한과 중복 처리 수정**: 관계없는 사용자가 매칭을 수락하거나 완료할 수 있던 문제와 동시에 지원하면 중복 저장되던 문제를 [테스트](tests/test_matches.py)로 재현하고 고쳤습니다. 이미 만든 DB에는 [중복 방지 SQL](sql/matching_unique.sql)을 한 번 적용합니다.
+**2026.12 · 구조 정리**: 매칭 규칙을 라우터에서 분리하고 DB 변경을 Alembic으로 관리합니다. AI 라이브러리와 키 없이도 서버가 실행됩니다.
 
-**2026.12 · 반경 검색 개선** — 대회 이후 Codex와 함께 거리 계산을 PostGIS로 옮겼습니다. 로컬 합성 공고 10만 건에서 반경 15km 검색 함수의 7회 중앙값은 **3,553.6ms → 49.4ms**였고 공고 ID 1,450개가 일치했습니다. [실험 설계 및 결과](benchmarks/README.md) · [기존 DB 적용 SQL](sql/search.sql)
+**2026.12 · 매칭 권한과 중복 처리 수정**: 관계없는 사용자가 매칭을 수락하거나 완료할 수 있던 문제와 동시에 지원하면 중복 저장되던 문제를 [테스트](tests/test_matches.py)로 재현하고 고쳤습니다.
+
+**2026.12 · 반경 검색 개선** — 대회 이후 Codex와 함께 거리 계산을 PostGIS로 옮겼습니다. 로컬 합성 공고 10만 건에서 반경 15km 검색 함수의 7회 중앙값은 **3,553.6ms → 49.4ms**였고 공고 ID 1,450개가 일치했습니다. [실험 설계 및 결과](benchmarks/README.md)
 
 ## 팀과 역할
 

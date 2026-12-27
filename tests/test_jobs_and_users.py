@@ -1,30 +1,9 @@
 from uuid import UUID
 
 import pytest
-from conftest import location, senior_body
+from conftest import location
 
 from app import models
-
-
-# --- 태그 없이 등록 ---
-
-
-def test_태그를_고르지_않으면_소개글에서_뽑는다(api):
-    body = senior_body(sub_tags=[], phone_number="010-9999-0001")
-    res = api.call("POST", "/api/auth/signup/senior", **body)
-    assert res.status_code == 200, res.text
-    assert len(res.json()["sub_tags"]) == 2
-
-
-def test_태그와_소개글이_모두_없으면_이유를_알려준다(api):
-    body = senior_body(sub_tags=[], bio_summary=None, phone_number="010-9999-0001")
-    assert api.call("POST", "/api/auth/signup/senior", **body).status_code == 400
-
-
-def test_태그_없는_공고는_내용에서_뽑는다(api):
-    res = api.job(api.requester(), sub_tags=[])
-    assert res.status_code == 200, res.text
-    assert len(res.json()["sub_tags"]) == 2
 
 
 # --- 입력값 ---

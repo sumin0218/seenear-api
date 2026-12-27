@@ -54,6 +54,6 @@ PowerShell에서는 `$env:SEARCH_TEST_URL = 'postgresql://localhost/seenear_test
 
 ## 기존 DB 적용과 서비스 구성
 
-검색 변경을 배포하기 전에 별도 환경에서 [좌표 정합성 보정 및 인덱스 SQL](../sql/search.sql)을 검토하세요. 위경도 컬럼을 기준으로 누락되거나 다른 공간 좌표를 갱신합니다. 대용량 테이블에서는 인덱스 생성과 갱신 중 쓰기 잠금을 고려해야 합니다. 실제 서비스 DB에는 이 저장소의 코드 변경만으로 SQL이 적용되지 않습니다.
+실험에 쓴 [좌표 정합성 보정 및 인덱스 SQL](search.sql)은 [마이그레이션 0002](../migrations/versions/0002_search_index_and_unique_match.py)로 적용합니다. 별도 환경에서 먼저 검토하세요. 위경도 컬럼을 기준으로 누락되거나 다른 공간 좌표를 갱신합니다. 대용량 테이블에서는 인덱스 생성과 갱신 중 쓰기 잠금을 고려해야 합니다. 실제 서비스 DB에는 이 저장소의 코드 변경만으로 적용되지 않으므로 `alembic upgrade head`를 실행해야 합니다.
 
-서버는 FastAPI, PostgreSQL(PostGIS, pgvector), SQLAlchemy로 구성했습니다. 태그 생성과 임베딩에는 Gemini와 SentenceTransformer를 사용합니다. 전체 앱은 검색 실험과 달리 AI 의존성 및 별도 서비스 설정이 필요합니다.
+서버는 FastAPI, PostgreSQL(PostGIS, pgvector), SQLAlchemy로 구성했습니다. 태그 생성과 임베딩에는 Gemini와 SentenceTransformer를 사용합니다. AI 기능을 쓰려면 별도 라이브러리와 서비스 설정이 필요합니다.

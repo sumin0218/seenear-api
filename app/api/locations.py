@@ -5,9 +5,6 @@ from geoalchemy2.elements import WKTElement
 from app.core.database import get_db
 from app import models, schemas
 from app.api.deps import get_current_user 
-from dotenv import load_dotenv
-
-load_dotenv()
 
 router = APIRouter(prefix="/api/locations", tags=["locations"])
 

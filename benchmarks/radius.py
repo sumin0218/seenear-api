@@ -55,7 +55,7 @@ def tables(conn, models):
         if "embedding" in table.c:
             table.c.embedding.type = sa.Text()
     md.create_all(conn)
-    conn.exec_driver_sql((ROOT / "sql/search.sql").read_text(encoding="utf-8"))
+    conn.exec_driver_sql((ROOT / "benchmarks/search.sql").read_text(encoding="utf-8"))
 
 
 def seed(conn, n, people):
@@ -176,6 +176,7 @@ def main():
     if sa.engine.make_url(url).host not in ("localhost","127.0.0.1","::1"):
         raise ValueError("Use a dedicated local PostgreSQL database with PostGIS")
     os.environ["DATABASE_URL"] = url
+    os.environ["SECRET_KEY"] = "benchmark-only"
     from app import models
     old,new,recommendations=routes()
     with sa.create_engine(url).connect() as conn:

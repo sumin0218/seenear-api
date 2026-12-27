@@ -68,11 +68,11 @@ class Token(BaseModel):
 # OTP 인증
 
 class OTPRequest(BaseModel):
-    phone_number: str = Field(..., example="01012345678")
+    phone_number: str = Field(..., examples=["010-1234-5678"])
 
 class OTPVerify(BaseModel):
-    phone_number: str = Field(..., example="01012345678")
-    otp_code: str = Field(..., example="123456")
+    phone_number: str = Field(..., examples=["010-1234-5678"])
+    otp_code: str = Field(..., examples=["123456"])
 
 # 로그인응답
 
@@ -121,8 +121,7 @@ class SeniorCreate(BaseModel):
     gender_preference: Optional[GenderPreference] = GenderPreference.ANY
     main_tags: List[str] = []
     sub_tags: List[str] = []
-    embedding: List[float] = []
-    locations: List[LocationCreate] = Field(..., min_items=1, max_items=3)
+    locations: List[LocationCreate] = Field(..., min_length=1, max_length=3)
 
 class SeniorUpdate(BaseModel):
     name: Optional[str] = None
@@ -133,7 +132,6 @@ class SeniorUpdate(BaseModel):
     birth_year: Optional[int] = None
     bio_summary: Optional[str] = None
     profile_icon: Optional[str] = None
-    embedding: List[float] = []
 
     locations: Optional[List[LocationCreate]] = Field(None, min_length=1, max_length=3)
 
@@ -148,7 +146,6 @@ class SeniorDetailResponse(BaseModel):
     bio_summary: Optional[str] = None
     main_tags: List[str]
     sub_tags: List[str]
-    embedding: List[float] = []
 
     locations: List[LocationResponse] = []
 
@@ -195,7 +192,6 @@ class JobPostCreate(BaseModel):
     longitude: float = Field(..., ge=-180, le=180)
     location_name: str
     reward: int = Field(0, ge=0)
-    embedding: List[float] = []
     image_urls: List[str] = []
 
     @field_validator("job_date")
@@ -208,7 +204,6 @@ class JobPostCreate(BaseModel):
 class JobPostUpdate(BaseModel):
     title: Optional[str] = None
     content: Optional[str] = None
-    embedding: List[float] = []
 
     status: Optional[JobStatus] = None
 
@@ -222,7 +217,6 @@ class JobPostResponse(BaseModel):
     location_name: str
     thumbnail_url: Optional[str]
     status: JobStatus
-    embedding: List[float] = []
     created_at: datetime
 
     class Config:
