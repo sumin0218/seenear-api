@@ -1,5 +1,9 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Body, Depends, HTTPException, status
+from fastapi.exceptions import RequestValidationError
+from pydantic import ValidationError
 from typing import Union
+from uuid import UUID
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 from geoalchemy2.elements import WKTElement
 from app.core.database import get_db
@@ -9,6 +13,7 @@ from jose import jwt
 from datetime import datetime, timedelta
 from dotenv import load_dotenv
 from app.utils.ai_tags import extract_senior_tags
+from app.db.cleanup import delete_jobs, delete_matches
 from app.db.seed import TAGS_DATA
 from app.utils.vector_embedding import get_embedding
 import os
@@ -116,11 +121,6 @@ def signup_senior(payload: schemas.SeniorCreate, db: Session = Depends(get_db)):
     db.flush() 
 
     # 3) SeniorProfile 생성 (AI 태그 추출 포함)
-    final_main_tags = payload.main_tags[0] if payload.main_tags else None
-    final_sub_tags = payload.sub_tags if payload.sub_tags else extract_senior_tags(payload.content)
-
-    # 3) Job 생성 (AI 태그 추출 포함)
-
     # 1. 서브 태그 리스트 준비 (사용자 입력 또는 AI 추출)
     raw_sub_tags = payload.sub_tags if payload.sub_tags else extract_senior_tags(payload.bio_summary)
 
@@ -240,10 +240,20 @@ def get_my_profile(current_user: models.User = Depends(get_current_user), db: Se
 
 @router.patch("/me", response_model=Union[schemas.SeniorDetailResponse, schemas.RequesterResponse])
 def update_my_profile(
-    payload: Union[schemas.SeniorUpdate, schemas.RequesterUpdate], 
+    body: dict = Body(..., examples=[{"bio_summary": "요리를 좋아합니다."}]),
     current_user: models.User = Depends(get_current_user), 
     db: Session = Depends(get_db)
 ):
+    # 역할에 맞는 형식으로 검사한다. 두 형식을 Union으로 받으면 시니어의 잘못된 값이
+    # 요청자 형식으로 해석돼 저장되지 않았는데도 성공으로 응답한다.
+    schema = schemas.SeniorUpdate if current_user.role == "SENIOR" else schemas.RequesterUpdate
+    try:
+        payload = schema.model_validate(body)
+    except ValidationError as error:
+        raise RequestValidationError(
+            [{**e, "loc": ("body", *e["loc"])} for e in error.errors()]
+        ) from error
+
     # 1) 시니어 프로필 업데이트
     if current_user.role == schemas.UserRole.SENIOR:
         profile = db.query(models.SeniorProfile).filter(models.SeniorProfile.user_id == current_user.user_id).first()
@@ -290,13 +300,51 @@ def update_my_profile(
     raise HTTPException(status_code=400, detail="업데이트할 수 없는 유저 유형입니다.")
 
 
+# 사용자와 관련된 모든 공고를 잠근다. 다른 API와 같은 공고, 사용자 순서로 잠가 교착을 피한다.
+def lock_user_and_jobs(db: Session, uid: UUID):
+    job, match = models.JobPost, models.Matching
+    joined = db.query(match.post_id).filter(match.senior_id == uid)
+    related = db.query(job.post_id).filter(
+        or_(job.requester_id == uid, job.post_id.in_(joined))
+    ).order_by(job.post_id)
+
+    for _ in range(3):
+        locked = {row.post_id for row in related.with_for_update()}
+        user = db.query(models.User.user_id).filter(models.User.user_id == uid).with_for_update().first()
+        if not user:
+            raise HTTPException(status_code=404, detail="이미 탈퇴한 사용자입니다.")
+
+        # 사용자를 잠근 뒤에는 새 공고나 매칭이 생기지 않는다.
+        # 그 직전에 생긴 공고가 있으면 잠금을 모두 풀고 처음부터 다시 잠근다.
+        if {row.post_id for row in related} <= locked:
+            return
+        db.rollback()
+
+    raise HTTPException(status_code=409, detail="처리 중인 요청이 있습니다. 잠시 후 다시 시도해주세요.")
+
+
 # [DELETE] 회원 탈퇴 처리 (OTP 인증 후 모든 데이터 삭제)
-    # User와 연관된 모든 데이터가 CASCADE로 삭제되도록 설정되어 있습니다.
+    # 프로필과 거점은 CASCADE로 지워지고, 공고·매칭·신고는 먼저 직접 지운다.
 @router.delete("/me")
 def delete_my_profile(payload: schemas.OTPVerify, current_user: models.User = Depends(get_current_user), db: Session = Depends(get_db)):
     if payload.otp_code != "123456":
         raise HTTPException(status_code=400, detail="인증번호가 일치하지 않습니다.")
 
+    uid = current_user.user_id
+    job, match = models.JobPost, models.Matching
+
+    lock_user_and_jobs(db, uid)
+
+    own_jobs = [row.post_id for row in db.query(job.post_id).filter(job.requester_id == uid)]
+    mine = or_(match.senior_id == uid, match.post_id.in_(own_jobs))
+    if db.query(match).filter(mine, match.status == "ACCEPTED").first():
+        raise HTTPException(status_code=409, detail="진행 중인 일을 끝내거나 취소한 뒤 탈퇴할 수 있습니다.")
+
+    delete_matches(db, match.senior_id == uid)
+    delete_jobs(db, own_jobs)
+    db.query(models.UserReport).filter(
+        or_(models.UserReport.reporter_user_id == uid, models.UserReport.reported_user_id == uid)
+    ).delete()
     db.delete(current_user)
     db.commit()
     return {"message": "회원 탈퇴가 완료되었습니다."}

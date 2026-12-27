@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from typing import Union
+from uuid import UUID
 from sqlalchemy.orm import Session
 from geoalchemy2.elements import WKTElement
 from app.core.database import get_db
@@ -61,7 +62,7 @@ def update_my_locations(
 # [DELETE] 특정 활동 거점 삭제 및 대표 거점 자동 승격
 @router.delete("/my/{location_id}")
 def delete_my_location(
-    location_id: int,  # UUID라면 UUID로, int라면 int로 타입을 맞춰주세요!
+    location_id: UUID,
     current_user: models.User = Depends(get_current_user), 
     db: Session = Depends(get_db)
 ):
