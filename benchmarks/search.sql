@@ -1,4 +1,4 @@
--- Apply once to an existing schema before deploying the search endpoints.
+-- Used by benchmarks/radius.py. Real databases use the Alembic migration 0002 instead.
 -- The API writes longitude/latitude; older imports may lack matching points.
 UPDATE senior_locations
 SET coords = ST_SetSRID(ST_MakePoint(longitude, latitude),4326)::geography

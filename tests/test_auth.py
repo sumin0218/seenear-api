@@ -3,14 +3,14 @@ from datetime import datetime, timedelta, timezone
 import jwt
 import pytest
 
-from app.api.auth import ALGORITHM, SECRET_KEY
+from app.core.config import settings
 
 
 def me(api, token):
     return api.call("GET", "/api/auth/me", {"headers": {"Authorization": f"Bearer {token}"}})
 
 
-def sign(user_id, key=SECRET_KEY, minutes=10, algorithm=ALGORITHM):
+def sign(user_id, key=settings.secret_key, minutes=10, algorithm=settings.algorithm):
     expires = datetime.now(timezone.utc) + timedelta(minutes=minutes)
     return jwt.encode({"sub": user_id, "exp": expires}, key, algorithm=algorithm)
 

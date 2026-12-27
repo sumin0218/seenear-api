@@ -1,40 +1,33 @@
-from sentence_transformers import SentenceTransformer
-from huggingface_hub import login
-from sqlalchemy.orm import Session
-from app import models
-import os
+import logging
+from functools import lru_cache
+from threading import Lock
+
+from app.core.config import settings
+
+logger = logging.getLogger(__name__)
+
+# 768차원 벡터를 만드는 한국어 문장 모델
+MODEL_NAME = "jhgan/ko-sbert-sts"
+_lock = Lock()
 
 
-login_token = os.getenv('HUGGINGFACE_TOKEN')
-login(token=login_token)
+@lru_cache(maxsize=1)
+def _load_model():
+    try:
+        from sentence_transformers import SentenceTransformer
 
-# 1. 모델 로드 (384차원 출력을 가지는 한국어 최적화 모델)
-# 서버 시작 시 한 번만 로드되도록 모듈 레벨에서 선언합니다.
-MODEL_NAME = 'jhgan/ko-sbert-sts'
-model = SentenceTransformer(MODEL_NAME)
+        return SentenceTransformer(MODEL_NAME, token=settings.huggingface_token or None)
+    except Exception as error:
+        # 실패도 기억해 요청마다 다시 내려받지 않는다. 다시 시도하려면 서버를 재시작한다.
+        logger.warning("임베딩 모델을 불러오지 못해 벡터 없이 저장합니다: %s", type(error).__name__)
+        return None
 
-def get_embedding(text: str) -> list[float]:
-    """
-    텍스트를 입력받아 384차원의 벡터 리스트를 반환합니다.
-    """
+
+def get_embedding(text: str | None) -> list[float] | None:
+    """문장을 벡터로 바꾼다. 내용이 없거나 모델을 쓸 수 없으면 None을 돌려준다."""
     if not text:
-        # 빈 텍스트일 경우 0으로 채워진 벡터 반환 (에러 방지)
-        return [0.0] * 384
-    
-    # 문장 임베딩 생성
-    embedding = model.encode(text)
-    # numpy array를 list로 변환하여 SQLAlchemy(pgvector)가 인식 가능하게 함
-    return embedding.tolist()
-
-# --- 유사도 검색 유틸리티 (세모톤 추천 로직용) ---
-
-def find_matching_jobs_for_senior(db: Session, senior_embedding: list, limit: int = 5):
-    """
-    시니어의 벡터와 가장 유사한(코사인 거리 기준) 공고를 찾아 반환합니다.
-    """
-    if not senior_embedding:
-        return []
-        
-    return db.query(models.JobPost).order_by(
-        models.JobPost.embedding.cosine_distance(senior_embedding)
-    ).limit(limit).all()
+        return None
+    # 처음 요청이 동시에 와도 모델을 한 번만 불러온다.
+    with _lock:
+        model = _load_model()
+    return model.encode(text).tolist() if model else None

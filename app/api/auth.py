@@ -1,61 +1,27 @@
+import re
+from typing import Union
+
 from fastapi import APIRouter, Body, Depends, HTTPException, status
 from fastapi.exceptions import RequestValidationError
 from pydantic import ValidationError
-from typing import Union
-from uuid import UUID
-from sqlalchemy import or_
 from sqlalchemy.orm import Session
-from app.core.database import get_db
+
 from app import models, schemas
-from app.api.deps import get_current_user 
-import jwt
-from datetime import datetime, timedelta
-from dotenv import load_dotenv
-from app.utils.ai_tags import extract_senior_tags
-from app.db.cleanup import delete_jobs, delete_matches
-from app.db.seed import TAGS_DATA
+from app.api.deps import get_current_user
+from app.core.database import get_db
+from app.core.security import create_access_token
+from app.services import accounts, tags
+from app.utils.ai_tags import SENIOR_PROMPT
 from app.utils.vector_embedding import get_embedding
-import os
-import re
-
-
-load_dotenv()
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
-# app/api/jobs.py
+
+# [POST] 자기소개에 맞는 태그 추천
 @router.post("/recommend-tags")
 def get_recommended_tags(payload: schemas.SeniorTagRecommendRequest):
-    # 제목과 본문을 합쳐서 분석
-    
-    # 1. AI로 서브 태그 추출
-    recommended_sub_tags = extract_senior_tags(payload.content)
-    
-    # 2. 서브 태그에 맞는 메인 태그 매칭
-    recommended_main_tags = set()
-    for sub in recommended_sub_tags:
-        for category in TAGS_DATA:
-            if sub in category["sub"]:
-                recommended_main_tags.add(category["main"])
-                break
-                
-    return {
-        "recommended_main_tags": list(recommended_main_tags),
-        "recommended_sub_tags": recommended_sub_tags
-    }
+    return tags.recommend(SENIOR_PROMPT, payload.content)
 
-# JWT 설정 (실제 운영 환경에서는 환경 변수 .env 사용 권장)
-SECRET_KEY = os.getenv('SECRET_KEY')
-ALGORITHM = os.getenv('ALGORITHM')
-ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv('ACCESS_TOKEN_EXPIRE_MINUTES'))
-
-
-def create_access_token(data: dict):
-    to_encode = data.copy()
-    expire = datetime.utcnow() + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-    to_encode.update({"exp": expire})
-    encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
-    return encoded_jwt
 
 # [POST] 휴대폰 번호 기반 인증번호 발송 요청
 @router.post("/otp/request")
@@ -83,7 +49,7 @@ def login(payload: schemas.OTPVerify, db: Session = Depends(get_db)):
     
     if user:
         is_registered = True
-        access_token = create_access_token(data={"sub": str(user.user_id)})
+        access_token = create_access_token(user.user_id)
         role = user.role
     
     return {
@@ -119,44 +85,20 @@ def signup_senior(payload: schemas.SeniorCreate, db: Session = Depends(get_db)):
     db.add(new_user)
     db.flush() 
 
-    # 3) SeniorProfile 생성 (AI 태그 추출 포함)
-    # 1. 서브 태그 리스트 준비 (사용자 입력 또는 AI 추출)
-    raw_sub_tags = payload.sub_tags if payload.sub_tags else extract_senior_tags(payload.bio_summary)
-
-    # 2. 서브 태그 자체에서도 중복 제거 및 공백 제거
-    final_sub_tags = list(set(tag.strip() for tag in raw_sub_tags))
-
-    # 3. 메인 태그 추출 (set을 사용하여 중복 자동 방지)
-    final_main_set = set()
-
-    for sub in final_sub_tags:
-        for category in TAGS_DATA:
-            # 서브 태그가 해당 카테고리에 포함되는지 확인
-            if sub in category["sub"]:
-                final_main_set.add(category["main"].strip())
-                break # 해당 서브 태그의 메인을 찾았으면 다음 서브 태그로 이동
-
-    # 4. 최종 리스트 변환
-    final_main_tags = list(final_main_set)
-
-    # 3. 예외 처리 (비어있는지 확인)
-    if not final_sub_tags or not final_main_tags:
-        raise HTTPException(
-            status_code=400, 
-            detail="자기소개를 더 자세히 적어주시거나 관심 태그를 선택해주세요."
-        )
+    # 3) SeniorProfile 생성
+    main_tags, sub_tags = tags.resolve(payload.sub_tags, SENIOR_PROMPT, payload.bio_summary)
 
     new_profile = models.SeniorProfile(
         user_id=new_user.user_id,
         name=payload.name,
         gender=payload.gender,
         birth_year=payload.birth_year,
-        main_tags=final_main_tags,
-        sub_tags=final_sub_tags,
+        main_tags=main_tags,
+        sub_tags=sub_tags,
         gender_preference=payload.gender_preference,
         bio_summary=payload.bio_summary,
         auth_code=payload.auth_code,
-        embedding=get_embedding(payload.bio_summary) if payload.bio_summary else None,
+        embedding=get_embedding(payload.bio_summary),
         profile_icon=payload.profile_icon,
     )
     db.add(new_profile)
@@ -206,7 +148,7 @@ def signup_requester(payload: schemas.RequesterCreate, db: Session = Depends(get
     db.commit()
     
     return {
-        "access_token": create_access_token(data={"sub": str(new_user.user_id)}),
+        "access_token": create_access_token(new_user.user_id),
         "user_id": new_user.user_id
     }
 
@@ -296,51 +238,11 @@ def update_my_profile(
     raise HTTPException(status_code=400, detail="업데이트할 수 없는 유저 유형입니다.")
 
 
-# 사용자와 관련된 모든 공고를 잠근다. 다른 API와 같은 공고, 사용자 순서로 잠가 교착을 피한다.
-def lock_user_and_jobs(db: Session, uid: UUID):
-    job, match = models.JobPost, models.Matching
-    joined = db.query(match.post_id).filter(match.senior_id == uid)
-    related = db.query(job.post_id).filter(
-        or_(job.requester_id == uid, job.post_id.in_(joined))
-    ).order_by(job.post_id)
-
-    for _ in range(3):
-        locked = {row.post_id for row in related.with_for_update()}
-        user = db.query(models.User.user_id).filter(models.User.user_id == uid).with_for_update().first()
-        if not user:
-            raise HTTPException(status_code=404, detail="이미 탈퇴한 사용자입니다.")
-
-        # 사용자를 잠근 뒤에는 새 공고나 매칭이 생기지 않는다.
-        # 그 직전에 생긴 공고가 있으면 잠금을 모두 풀고 처음부터 다시 잠근다.
-        if {row.post_id for row in related} <= locked:
-            return
-        db.rollback()
-
-    raise HTTPException(status_code=409, detail="처리 중인 요청이 있습니다. 잠시 후 다시 시도해주세요.")
-
-
 # [DELETE] 회원 탈퇴 처리 (OTP 인증 후 모든 데이터 삭제)
-    # 프로필과 거점은 CASCADE로 지워지고, 공고·매칭·신고는 먼저 직접 지운다.
 @router.delete("/me")
 def delete_my_profile(payload: schemas.OTPVerify, current_user: models.User = Depends(get_current_user), db: Session = Depends(get_db)):
     if payload.otp_code != "123456":
         raise HTTPException(status_code=400, detail="인증번호가 일치하지 않습니다.")
 
-    uid = current_user.user_id
-    job, match = models.JobPost, models.Matching
-
-    lock_user_and_jobs(db, uid)
-
-    own_jobs = [row.post_id for row in db.query(job.post_id).filter(job.requester_id == uid)]
-    mine = or_(match.senior_id == uid, match.post_id.in_(own_jobs))
-    if db.query(match).filter(mine, match.status == "ACCEPTED").first():
-        raise HTTPException(status_code=409, detail="진행 중인 일을 끝내거나 취소한 뒤 탈퇴할 수 있습니다.")
-
-    delete_matches(db, match.senior_id == uid)
-    delete_jobs(db, own_jobs)
-    db.query(models.UserReport).filter(
-        or_(models.UserReport.reporter_user_id == uid, models.UserReport.reported_user_id == uid)
-    ).delete()
-    db.delete(current_user)
-    db.commit()
+    accounts.withdraw(db, current_user)
     return {"message": "회원 탈퇴가 완료되었습니다."}
